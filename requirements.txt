@@ -1,0 +1,36 @@
+# requirements.txt for Local RAG + Gradio (LangChain + Ollama)
+
+# Core LangChain components
+langchain>=0.3.0
+langchain-community>=0.3.0
+langchain-core>=0.3.0
+langchain-text-splitters>=0.3.0
+langchain-huggingface>=0.1.0
+langchain-ollama>=0.1.0
+
+# Vector database
+faiss-cpu>=1.8.0
+
+# Embedding models
+sentence-transformers>=3.0.0
+
+# Document loaders and parsing
+pypdf>=4.0.0
+python-docx>=1.1.0
+unstructured>=0.14.0
+
+# Optional formats (Markdown, HTML, PPTX)
+python-pptx>=0.6.22
+beautifulsoup4>=4.12.3
+lxml>=5.2.1
+html2text>=2024.2.26
+
+# Web UI
+gradio>=4.44.0
+
+# Optional: if using cross-encoder reranker or hybrid retrieval
+rank-bm25>=0.2.2
+
+# Utilities
+numpy>=1.26.4
+tqdm>=4.66.2
