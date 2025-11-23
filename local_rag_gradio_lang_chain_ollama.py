@@ -38,9 +38,16 @@ Quickstart
 
 Environment variables (optional)
 --------------------------------
-  OLLAMA_MODEL:   e.g., "llama3.1:8b" (default) or "qwen2.5:7b"
-  EMBED_MODEL:    e.g., "sentence-transformers/all-MiniLM-L6-v2" (default) or "BAAI/bge-base-en-v1.5"
-  RERANK_MODEL:   e.g., "BAAI/bge-reranker-large"
+  OLLAMA_MODEL:     e.g., "llama3.1:8b" (default) or "qwen2.5:7b"
+  EMBED_MODEL:      e.g., "BAAI/bge-base-en-v1.5" (default, upgraded for better retrieval)
+  RERANK_MODEL:     e.g., "BAAI/bge-reranker-large" (default)
+  CHUNK_SIZE:       Default: 800 (optimized for precise matching)
+  CHUNK_OVERLAP:    Default: 200 (increased for better context continuity)
+  DEFAULT_TOP_K:    Default: 10 (number of results to return)
+  DEFAULT_MMR_K:    Default: 30 (MMR diversity fetch size)
+  DEFAULT_HYBRID:   Default: true (enable hybrid vector + BM25 search)
+  DEFAULT_RERANK:   Default: true (enable cross-encoder reranking)
+  RERANK_POOL_SIZE: Default: 30 (larger pool for better reranking)
 
 Notes
 -----
@@ -99,14 +106,17 @@ except Exception:
 ROOT = Path(__file__).parent
 DATA_DIR = ROOT / "data"
 VS_DIR = ROOT / "vectorstore"
-CHUNK_SIZE = 1200
-CHUNK_OVERLAP = 180
-DEFAULT_TOP_K = 6
-DEFAULT_MMR_K = 24
-DEFAULT_HYBRID = True
-DEFAULT_RERANK = False
+
+# Configurable via environment variables for easy tuning
+CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "800"))
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "200"))
+DEFAULT_TOP_K = int(os.getenv("DEFAULT_TOP_K", "10"))
+DEFAULT_MMR_K = int(os.getenv("DEFAULT_MMR_K", "30"))
+DEFAULT_HYBRID = os.getenv("DEFAULT_HYBRID", "true").lower() in ("true", "1", "yes")
+DEFAULT_RERANK = os.getenv("DEFAULT_RERANK", "true").lower() in ("true", "1", "yes")
+RERANK_POOL_SIZE = int(os.getenv("RERANK_POOL_SIZE", "30"))
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.1:8b")
-EMBED_MODEL = os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+EMBED_MODEL = os.getenv("EMBED_MODEL", "BAAI/bge-base-en-v1.5")
 RERANK_MODEL = os.getenv("RERANK_MODEL", "BAAI/bge-reranker-large")
 
 
@@ -162,11 +172,26 @@ def load_documents(data_dir: Path) -> List[Document]:
 
 
 def chunk_documents(docs: List[Document], chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> List[Document]:
+    """Chunk documents with sentence-aware splitting for better context preservation."""
+    # Enhanced separators that respect sentence and paragraph boundaries
+    # Prioritizes natural breaks: paragraphs -> sentences -> clauses -> words
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
         chunk_overlap=overlap,
         add_start_index=True,
-        separators=["\n\n", "\n", " ", ""]
+        separators=[
+            "\n\n",          # Paragraph breaks (highest priority)
+            "\n",            # Line breaks
+            ". ",            # Sentence ends with period
+            "! ",            # Sentence ends with exclamation
+            "? ",            # Sentence ends with question
+            "; ",            # Clause separators
+            ", ",            # Comma separators
+            " ",             # Word boundaries
+            ""               # Character-level fallback
+        ],
+        length_function=len,
+        is_separator_regex=False,
     )
     return splitter.split_documents(docs)
 
@@ -203,12 +228,19 @@ def build_bm25(chunks: List[Document]) -> BM25Retriever:
     return BM25Retriever.from_documents(chunks)
 
 
+# Cache the cross-encoder model to avoid reloading
+_cross_encoder_cache = None
+
 def cross_encoder_rerank(query: str, candidates: List[Document], model_name: str = RERANK_MODEL) -> List[Document]:
-    if not HAS_RERANK:
+    if not HAS_RERANK or not candidates:
         return candidates
-    cross = CrossEncoder(model_name)
+
+    global _cross_encoder_cache
+    if _cross_encoder_cache is None:
+        _cross_encoder_cache = CrossEncoder(model_name)
+
     pairs = [[query, d.page_content] for d in candidates]
-    scores = cross.predict(pairs)
+    scores = _cross_encoder_cache.predict(pairs)
     scored = list(zip(candidates, scores))
     scored.sort(key=lambda x: x[1], reverse=True)
     return [d for d, _s in scored]
@@ -342,8 +374,9 @@ class RagApp:
             candidates = vec_docs
 
         if use_rerank and HAS_RERANK:
-            # Re-rank a slightly larger pool (cap at 24 for speed)
-            pool = candidates[: min(len(candidates), max(top_k * 3, 24))]
+            # Re-rank a larger pool for better quality
+            pool_size = min(len(candidates), max(top_k * 3, RERANK_POOL_SIZE))
+            pool = candidates[:pool_size]
             reranked = cross_encoder_rerank(query, pool)
             return reranked[:top_k]
         return candidates[:top_k]

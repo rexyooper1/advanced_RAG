@@ -1,0 +1,15 @@
+{
+  "queries": [
+    "What are the main topics covered in the documents?",
+    "Can you summarize the key findings?",
+    "What recommendations are provided?",
+    "What are the technical specifications mentioned?",
+    "Who are the key stakeholders or authors?",
+    "What is the methodology described?",
+    "What are the conclusions or outcomes?",
+    "Are there any limitations mentioned?",
+    "What future work is suggested?",
+    "What data or statistics are provided?"
+  ],
+  "description": "Sample test queries for RAG evaluation. Customize these based on your document corpus."
+}
